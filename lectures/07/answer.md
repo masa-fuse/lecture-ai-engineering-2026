@@ -74,20 +74,38 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：実装
+- やったこと：基礎（初回デプロイと動作確認、公開範囲・構成・月額試算の整理）と、実装（モデルを Nova Lite → Nova Micro に変えて再デプロイし、元に戻した）。
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
-- AI ツールを使った箇所と、自分で確かめた範囲：
-- 気づき・疑問：
+  - 動作：2026-12-06 02:49:32 UTC（11:49 JST）に画面からログインして「クラウドとは何か」を聞き、回答が返った。モデルは us.amazon.nova-lite-v1:0、10 入力／25 出力トークン、stopReason は end_turn、実行時間 2,640 ms（コールドスタートで Init 274 ms 込み）、メモリは 128 MB 中 90 MB。直後に CLI から同じ Lambda を呼んだ 2 回目は 16 入力／60 出力で 615 ms だった。
+  - 公開範囲：画面（CloudFront の URL）は URL を知っていれば誰でも開けるが、チャットはログインしないと使えない。API はログインのトークンが無いと API Gateway が 401 を返し、Lambda まで届かない。サインアップは無効で、ログインできるのは `allowed_emails` に書いた自分のアドレスだけ。
+  - 構成（`terraform state list` から）：画面の配信＝`aws_cloudfront_distribution.website`、画面ファイルの保存＝`aws_s3_bucket.website` と `aws_s3_object.*`、利用者の認証＝`aws_cognito_user_pool.chatbot`・`aws_cognito_user.allowed[0]`・`aws_api_gateway_authorizer.cognito`、API の入口＝`aws_api_gateway_rest_api.chatbot`・`aws_api_gateway_stage.prod` など、アプリの処理＝`aws_lambda_function.chat`、回答の生成（呼ぶ権限）＝`aws_iam_role_policy.chat_lambda_bedrock`、ログ＝`aws_cloudwatch_log_group.chat_lambda`。state は別に作った S3 バケットにある。
+  - 月額試算（推論だけ）：利用者 100 人 × 1 日 10 回 × 20 日 = 20,000 回と仮定。Nova Lite の単価は入力 $0.06／出力 $0.24（100 万トークンあたり、us-east-1、AWS Price List API で確認）。
+    - ログの 1 回（16 入力／60 出力）のまま：20,000 ×（16 × 0.06 ＋ 60 × 0.24）÷ 1,000,000 ≒ $0.31
+    - 会話が続いて入力が平均 200 トークンになる場合：20,000 ×（200 × 0.06 ＋ 60 × 0.24）÷ 1,000,000 ≒ $0.53
+    - 毎回 maxTokens の 512 まで出力した場合（上限）：20,000 ×（16 × 0.06 ＋ 512 × 0.24）÷ 1,000,000 ≒ $2.48
+    - 推論以外（無料利用枠を引く前、単価は AWS Price List API の us-east-1）：
+      - Lambda：リクエスト 20,000 × $0.20/100万 ≒ $0.004、計算 20,000 × 1.5 秒（請求時間の目安）× 0.125 GB × $0.0000166667/GB秒 ≒ $0.06
+      - API Gateway（REST）：POST と CORS の OPTIONS で 40,000 回 × $3.50/100万 ≒ $0.14
+      - CloudFront：画面の読み込みを 1 人 1 日 1 回 = 2,000 回、1 回 4 ファイル・約 0.25 MB（gzip 後）と仮定。HTTPS リクエスト 8,000 × $0.01/1万 ≒ $0.008、転送 0.5 GB × $0.085 ≒ $0.04
+      - CloudWatch Logs：1 回のログを約 2 KB として 0.04 GB × $0.50/GB ≒ $0.02
+      - S3（画面ファイル）は CloudFront がキャッシュするのでほぼ 0。Cognito は 100 人なら無料の範囲に収まる想定（条件は未確認）
+      - 合計で推論以外は約 $0.27、推論と合わせて月 $0.6 前後。この規模だと推論より API Gateway のほうが高い。
+    - 無料利用枠：Lambda（月 100 万リクエスト・40 万 GB 秒）と CloudFront（月 1 TB・1,000 万リクエスト）は常時無料の枠があり、この規模なら収まる。API Gateway の無料枠は新規アカウントの 12 か月だけなので、条件はアカウントによって違う。
+- AI ツールを使った箇所と、自分で確かめた範囲：AWS CLI・Terraform の操作と記録の整理に Claude Code を使った。apply の前には plan の件数（36 add・0 change・0 destroy）、作られるリソース、Lambda に付く権限（bedrock:InvokeModel 系と sts:AssumeRole だけ）を自分で読んでから適用した。実装の差分も plan で MODEL_ID だけが変わることを見てから当てた。画面でのログインと質問は自分でやった。
+- 気づき・疑問：Lambda は届いたリクエストの本文しか見ていないので、AWS CLI から直接 invoke すればログインなしでも同じ処理を試せる。ただしこの経路は IAM の権限がある人だけで、外の利用者は API Gateway と Cognito の柵を通るしかない。
 
 ### 実装 の記録
 
 <!-- 実装まで進んだら書きます。 -->
 
-- 変更したところと理由：
-- plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+- 変更したところと理由：`terraform.tfvars` の `model_id` を `us.amazon.nova-lite-v1:0` → `us.amazon.nova-micro-v1:0` に変えた。短い質問なら安いモデルで足りるか、単価の差に見合うかを見たかった（Micro は入力 $0.035／出力 $0.14 で、Lite の約 6 割）。
+- plan の差分（最後の行と、変わるリソース）：`Plan: 0 to add, 1 to change, 0 to destroy.`。変わるのは `aws_lambda_function.chat` の環境変数 `MODEL_ID` だけ（update in-place）。
+- 変更の前後の結果（同じ質問での違い）：「クラウドのスケーリングとは何か、2文で説明して」を Lambda に直接 invoke して比べた。
+  - Lite：16 入力／60 出力、615 ms。「需要に応じて、自動的に計算リソースやストレージ容量を増減させる技術」と、コストと性能の両立の 2 文。
+  - Micro：16 入力／69 出力、2,713 ms（更新直後でコールドスタート、Init 341 ms）。「オンデマンドで計算能力やストレージ、ネットワークリソースを動的に拡大または縮小するプロセス」と、柔軟な調整とコスト効率の 2 文。
+  - 中身はどちらも十分で差は感じなかった。速さは Micro が更新直後で 1 回目だったので比べられていない。短い質問の用途なら Micro で足りそう。
+- 戻し方と、戻した結果：`terraform.tfvars` は Git に入っていないので、`model_id` を手で `us.amazon.nova-lite-v1:0` に書き戻した。plan は `Plan: 0 to add, 1 to change, 0 to destroy.`（`MODEL_ID` が micro → lite）で、apply は `Apply complete! Resources: 0 added, 1 changed, 0 destroyed.`。
 
 ### 発展1 の記録
 
